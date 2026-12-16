@@ -6,8 +6,8 @@ export function sanitizeUser(userDoc) {
     const obj = typeof userDoc.toObject === 'function' ? userDoc.toObject() : { ...userDoc };
     delete obj.password;
     obj.id = String(obj._id);
-    obj.followers = (obj.followers || []).map(String);
-    obj.following = (obj.following || []).map(String);
+    obj.followers = (obj.followers || []).map((f) => String(f._id || f));
+    obj.following = (obj.following || []).map((f) => String(f._id || f));
     return obj;
 }
 

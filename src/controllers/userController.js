@@ -49,10 +49,17 @@ export async function completeOnboarding(req, res) {
 export async function getUserByHandle(req, res) {
     try {
         const cleanHandle = req.params.handle.toLowerCase().replace(/^@/, '');
-        const user = await User.findOne({ handle: cleanHandle });
+        const user = await User.findOne({ handle: cleanHandle })
+            .populate('followers')
+            .populate('following');
+
+        
         if (!user) {
             return res.status(404).json({ error: 'User not found.' });
         }
+        
+        const followersList = (user.followers || []).map(sanitizeUser);
+        const followingList = (user.following || []).map(sanitizeUser);
 
         const [postDocs, replyDocs, likedDocs] = await Promise.all([
             Post.find({ authorId: user._id, parentPostId: null }).sort({ createdAt: -1 }),
@@ -71,6 +78,8 @@ export async function getUserByHandle(req, res) {
             posts,
             replies,
             likes,
+            followersList,
+            followingList,
         });
     } catch (err) {
         return res.status(500).json({ error: err.message });
