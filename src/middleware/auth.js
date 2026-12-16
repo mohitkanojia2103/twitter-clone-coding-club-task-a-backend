@@ -1,29 +1,39 @@
-import { mockData } from '../data/mockData.js';
+import mongoose from 'mongoose';
+import { User } from '../models/User.js';
 
-function resolveUser(req) {
+async function resolveUser(req) {
     const userId = req.headers['x-user-id'] || req.body?.userId;
     const userHandle = req.headers['x-user-handle'];
 
-    if (userId) {
-        return mockData.users.find((u) => u.id === userId) || null;
+    if (userId && mongoose.Types.ObjectId.isValid(userId)) {
+        const byId = await User.findById(userId);
+        if (byId) return byId;
     }
     if (userHandle) {
         const clean = String(userHandle).toLowerCase().replace(/^@/, '');
-        return mockData.users.find((u) => u.handle.toLowerCase() === clean) || null;
+        return User.findOne({ handle: clean });
     }
     return null;
 }
 
-export function requireAuth(req, res, next) {
-    const user = resolveUser(req);
-    if (!user) {
-        return res.status(401).json({ error: 'Authentication required. Provide x-user-id header.' });
+export async function requireAuth(req, res, next) {
+    try {
+        const user = await resolveUser(req);
+        if (!user) {
+            return res.status(401).json({ error: 'Authentication required. Provide x-user-id header.' });
+        }
+        req.user = user;
+        next();
+    } catch (err) {
+        next(err);
     }
-    req.user = user;
-    next();
 }
 
-export function optionalAuth(req, res, next) {
-    req.user = resolveUser(req);
-    next();
+export async function optionalAuth(req, res, next) {
+    try {
+        req.user = await resolveUser(req);
+        next();
+    } catch (err) {
+        next(err);
+    }
 }

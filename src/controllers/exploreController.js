@@ -1,60 +1,94 @@
-import { mockData, sanitizeUser, hydratePost } from '../data/mockData.js';
+import { User } from '../models/User.js';
+import { Post } from '../models/Post.js';
+import { Notification } from '../models/Notification.js';
+import { sanitizeUser, hydratePost, hydratePosts } from '../utils/formatters.js';
 
-export function searchAll(req, res) {
-    const q = (req.query.q || '').trim().toLowerCase();
-    const cleanHandle = q.replace(/^@/, '');
+export async function searchAll(req, res) {
+    try {
+        const q = (req.query.q || '').trim();
+        const cleanHandle = q.replace(/^@/, '');
+        const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const escapedHandle = cleanHandle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-    const users = mockData.users
-        .filter(
-            (u) =>
-                !q ||
-                u.name.toLowerCase().includes(cleanHandle) ||
-                u.handle.toLowerCase().includes(cleanHandle) ||
-                (u.bio || '').toLowerCase().includes(cleanHandle)
-        )
-        .map(sanitizeUser);
+        const userFilter = q
+            ? {
+                $or: [
+                    { name: { $regex: escapedHandle, $options: 'i' } },
+                    { handle: { $regex: escapedHandle, $options: 'i' } },
+                    { bio: { $regex: escapedHandle, $options: 'i' } },
+                ],
+            }
+            : {};
 
-    const posts = mockData.posts
-        .filter((p) => !p.repostOf && (!q || p.content.toLowerCase().includes(q)))
-        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-        .map(hydratePost);
+        const postFilter = q
+            ? { repostOf: null, content: { $regex: escaped, $options: 'i' } }
+            : { repostOf: null };
 
-    return res.json({ users, posts });
-}
+        const [userDocs, postDocs] = await Promise.all([
+            User.find(userFilter).limit(20),
+            Post.find(postFilter).sort({ createdAt: -1 }).limit(40),
+        ]);
 
-export function getTrends(req, res) {
-    const counts = {};
-    mockData.posts.forEach((p) => {
-        (p.hashtags || []).forEach((tag) => {
-            counts[tag] = (counts[tag] || 0) + 1;
+        return res.json({
+            users: userDocs.map(sanitizeUser),
+            posts: await hydratePosts(postDocs),
         });
-    });
-
-    const trends = Object.entries(counts)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 6)
-        .map(([tag, count]) => ({ tag, count }));
-
-    return res.json({ trends });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
 }
 
-export function getNotifications(req, res) {
-    const items = mockData.notifications
-        .filter((n) => n.recipientId === req.user.id)
-        .map((n) => ({
-            ...n,
-            actor: sanitizeUser(mockData.users.find((u) => u.id === n.actorId)),
-            post: n.postId ? hydratePost(mockData.posts.find((p) => p.id === n.postId)) : null,
-        }));
+export async function getTrends(req, res) {
+    try {
+        const agg = await Post.aggregate([
+            { $match: { hashtags: { $exists: true, $ne: [] } } },
+            { $unwind: '$hashtags' },
+            { $group: { _id: '$hashtags', count: { $sum: 1 } } },
+            { $sort: { count: -1, _id: 1 } },
+            { $limit: 6 },
+        ]);
 
-    return res.json({ notifications: items });
+        const trends = agg.map((item) => ({ tag: item._id, count: item.count }));
+        return res.json({ trends });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
 }
 
-export function markNotificationsRead(req, res) {
-    mockData.notifications.forEach((n) => {
-        if (n.recipientId === req.user.id) {
-            n.read = true;
-        }
-    });
-    return res.json({ ok: true });
+export async function getNotifications(req, res) {
+    try {
+        const docs = await Notification.find({ recipientId: req.user._id })
+            .sort({ createdAt: -1 })
+            .limit(40)
+            .populate('actorId')
+            .populate('postId');
+
+        const notifications = await Promise.all(
+            docs.map(async (n) => ({
+                id: String(n._id),
+                recipientId: String(n.recipientId),
+                type: n.type,
+                read: n.read,
+                createdAt: n.createdAt,
+                actor: sanitizeUser(n.actorId),
+                post: n.postId ? await hydratePost(n.postId) : null,
+            }))
+        );
+
+        return res.json({ notifications });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+}
+
+export async function markNotificationsRead(req, res) {
+    try {
+        await Notification.updateMany(
+            { recipientId: req.user._id, read: false },
+            { $set: { read: true } }
+        );
+        return res.json({ ok: true });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
 }

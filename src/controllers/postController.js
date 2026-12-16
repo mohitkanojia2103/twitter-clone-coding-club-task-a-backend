@@ -1,280 +1,294 @@
-import { mockData, hydratePost, pushNotification } from '../data/mockData.js';
+import mongoose from 'mongoose';
+import { User } from '../models/User.js';
+import { Post } from '../models/Post.js';
+import { AIMessageMeta } from '../models/AIMessageMeta.js';
+import { hydratePost, hydratePosts, pushNotification } from '../utils/formatters.js';
 
 const AI_TAG_CONFIG = {
-    '@grok': { userId: 'u_grok', category: 'auto-routed', modelName: 'openrouter/free (auto)' },
-    '@gemini': { userId: 'u_gemini', category: 'direct', modelName: 'gemini via OpenRouter' },
-    '@groq': { userId: 'u_groq', category: 'direct', modelName: 'groq via OpenRouter' },
-    '@openrouter': { userId: 'u_openrouter', category: 'direct', modelName: 'openrouter/free' },
+    '@grok': { handle: 'grok', category: 'auto-routed', modelName: 'openrouter/free (auto)' },
+    '@gemini': { handle: 'gemini', category: 'direct', modelName: 'gemini via OpenRouter' },
+    '@groq': { handle: 'groq', category: 'direct', modelName: 'groq via OpenRouter' },
+    '@openrouter': { handle: 'openrouter', category: 'direct', modelName: 'openrouter/free' },
 };
 
-function buildPostRecord({ authorId, content, parentPostId = null }) {
+async function createPostWithOptionalAI({ authorId, content, parentPostId = null }) {
     const trimmed = content.trim();
     const hashtags = Array.from(new Set(trimmed.match(/#[a-zA-Z0-9_]+/g) || []));
     const mentions = Array.from(
         new Set((trimmed.match(/@[a-zA-Z0-9_]+/g) || []).map((m) => m.toLowerCase()))
     );
 
-    const post = {
-        id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    const post = await Post.create({
         authorId,
         content: trimmed,
         parentPostId,
-        repostOf: null,
-        likes: [],
-        bookmarks: [],
-        repostsCount: 0,
-        repliesCount: 0,
-        viewsCount: 1,
         hashtags,
         mentions,
-        aiMeta: null,
-        createdAt: new Date().toISOString(),
-    };
+    });
 
-    mockData.posts.unshift(post);
-
-    // Stage 2 placeholder AI response (replaced with real OpenRouter client in Stage 4)
+    // Stage 3 persistent placeholder (Stage 4 wires live OpenRouter completion here)
     const matchedTag = Object.keys(AI_TAG_CONFIG).find((tag) => mentions.includes(tag));
     let aiReply = null;
 
     if (matchedTag) {
         const cfg = AI_TAG_CONFIG[matchedTag];
-        post.repliesCount += 1;
-        aiReply = {
-            id: `p_${Date.now() + 1}_ai`,
-            authorId: cfg.userId,
-            content: `[Stage 2 API · ${matchedTag}] Received "${trimmed.slice(0, 70)}${trimmed.length > 70 ? '...' : ''}". Live OpenRouter LLM responses plug in during Stage 4.`,
-            parentPostId: post.id,
-            repostOf: null,
-            likes: [],
-            bookmarks: [],
-            repostsCount: 0,
-            repliesCount: 0,
-            viewsCount: 1,
-            hashtags: [],
-            mentions: [],
-            aiMeta: {
+        const aiBot = await User.findOne({ handle: cfg.handle });
+
+        if (aiBot) {
+            const replyDoc = await Post.create({
+                authorId: aiBot._id,
+                content: `[Persisted · ${matchedTag}] Saved to MongoDB! Stage 4 will replace this with live OpenRouter inference for "${trimmed.slice(0, 65)}${trimmed.length > 65 ? '...' : ''}".`,
+                parentPostId: post._id,
+            });
+
+            const metaDoc = await AIMessageMeta.create({
+                postId: replyDoc._id,
                 triggeredTag: matchedTag,
                 routedCategory: cfg.category,
+                provider: 'openrouter',
                 modelName: cfg.modelName,
-                latencyMs: 185,
-            },
-            createdAt: new Date(Date.now() + 250).toISOString(),
-        };
-        mockData.posts.unshift(aiReply);
+                latencyMs: 190,
+            });
 
-        pushNotification({
-            recipientId: authorId,
-            actorId: cfg.userId,
-            type: 'ai_reply',
-            postId: aiReply.id,
-        });
+            replyDoc.aiMeta = metaDoc._id;
+            await replyDoc.save();
+
+            post.repliesCount += 1;
+            await post.save();
+
+            aiReply = replyDoc;
+
+            await pushNotification({
+                recipientId: authorId,
+                actorId: aiBot._id,
+                type: 'ai_reply',
+                postId: replyDoc._id,
+            });
+        }
     }
 
     return { post, aiReply };
 }
 
-export function getFeed(req, res) {
-    const tab = (req.query.tab || 'foryou').toLowerCase();
-    let topLevel = mockData.posts.filter((p) => !p.parentPostId);
+export async function getFeed(req, res) {
+    try {
+        const tab = (req.query.tab || 'foryou').toLowerCase();
+        const filter = { parentPostId: null };
 
-    if (tab === 'following' && req.user) {
-        topLevel = topLevel.filter(
-            (p) => p.authorId === req.user.id || req.user.following.includes(p.authorId)
-        );
+        if (tab === 'following' && req.user) {
+            filter.authorId = { $in: [req.user._id, ...req.user.following] };
+        }
+
+        const docs = await Post.find(filter).sort({ createdAt: -1 }).limit(60);
+        return res.json({ posts: await hydratePosts(docs) });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
     }
-
-    const sorted = [...topLevel].sort(
-        (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
-    );
-
-    return res.json({ posts: sorted.map(hydratePost) });
 }
 
-export function createPost(req, res) {
-    const { content } = req.body;
-    if (!content?.trim()) {
-        return res.status(400).json({ error: 'Post content cannot be empty.' });
-    }
-    if (content.trim().length > 280) {
-        return res.status(400).json({ error: 'Post exceeds 280 characters.' });
-    }
+export async function createPost(req, res) {
+    try {
+        const { content } = req.body;
+        if (!content?.trim()) {
+            return res.status(400).json({ error: 'Post content cannot be empty.' });
+        }
+        if (content.trim().length > 280) {
+            return res.status(400).json({ error: 'Post exceeds 280 characters.' });
+        }
 
-    const { post, aiReply } = buildPostRecord({
-        authorId: req.user.id,
-        content,
-        parentPostId: null,
-    });
-
-    return res.status(201).json({
-        post: hydratePost(post),
-        aiReply: aiReply ? hydratePost(aiReply) : null,
-    });
-}
-
-export function getPostThread(req, res) {
-    const post = mockData.posts.find((p) => p.id === req.params.id);
-    if (!post) {
-        return res.status(404).json({ error: 'Post not found.' });
-    }
-
-    post.viewsCount += 1;
-
-    // Walk ancestors upward
-    const ancestors = [];
-    let cursor = post;
-    const visited = new Set();
-    while (cursor && cursor.parentPostId && !visited.has(cursor.parentPostId)) {
-        visited.add(cursor.parentPostId);
-        const parent = mockData.posts.find((p) => p.id === cursor.parentPostId);
-        if (!parent) break;
-        ancestors.unshift(hydratePost(parent));
-        cursor = parent;
-    }
-
-    const replies = mockData.posts
-        .filter((p) => p.parentPostId === post.id)
-        .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
-        .map(hydratePost);
-
-    return res.json({
-        post: hydratePost(post),
-        ancestors,
-        replies,
-    });
-}
-
-export function deletePost(req, res) {
-    const post = mockData.posts.find((p) => p.id === req.params.id);
-    if (!post) {
-        return res.status(404).json({ error: 'Post not found.' });
-    }
-    if (post.authorId !== req.user.id) {
-        return res.status(403).json({ error: 'You can only delete your own posts.' });
-    }
-
-    if (post.parentPostId) {
-        const parent = mockData.posts.find((p) => p.id === post.parentPostId);
-        if (parent) parent.repliesCount = Math.max(0, parent.repliesCount - 1);
-    }
-
-    mockData.posts = mockData.posts.filter(
-        (p) => p.id !== post.id && p.repostOf !== post.id
-    );
-    return res.json({ deletedId: post.id });
-}
-
-export function toggleLike(req, res) {
-    const post = mockData.posts.find((p) => p.id === req.params.id);
-    if (!post) return res.status(404).json({ error: 'Post not found.' });
-
-    const idx = post.likes.indexOf(req.user.id);
-    if (idx >= 0) {
-        post.likes.splice(idx, 1);
-    } else {
-        post.likes.push(req.user.id);
-        pushNotification({
-            recipientId: post.authorId,
-            actorId: req.user.id,
-            type: 'like',
-            postId: post.id,
+        const { post, aiReply } = await createPostWithOptionalAI({
+            authorId: req.user._id,
+            content,
+            parentPostId: null,
         });
-    }
 
-    return res.json({ post: hydratePost(post) });
+        return res.status(201).json({
+            post: await hydratePost(post),
+            aiReply: aiReply ? await hydratePost(aiReply) : null,
+        });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
 }
 
-export function toggleRepost(req, res) {
-    const target = mockData.posts.find((p) => p.id === req.params.id);
-    if (!target) return res.status(404).json({ error: 'Post not found.' });
+export async function getPostThread(req, res) {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(404).json({ error: 'Post not found.' });
+        }
 
-    const rootId = target.repostOf || target.id;
-    const rootPost = mockData.posts.find((p) => p.id === rootId);
-    if (!rootPost) return res.status(404).json({ error: 'Original post not found.' });
+        const post = await Post.findByIdAndUpdate(
+            req.params.id,
+            { $inc: { viewsCount: 1 } },
+            { new: true }
+        );
+        if (!post) {
+            return res.status(404).json({ error: 'Post not found.' });
+        }
 
-    const existing = mockData.posts.find(
-        (p) => p.repostOf === rootId && p.authorId === req.user.id
-    );
+        const ancestors = [];
+        let cursor = post;
+        const visited = new Set([String(post._id)]);
 
-    if (existing) {
-        mockData.posts = mockData.posts.filter((p) => p.id !== existing.id);
-        rootPost.repostsCount = Math.max(0, rootPost.repostsCount - 1);
-        return res.json({ reposted: false, post: hydratePost(rootPost) });
+        while (cursor?.parentPostId && !visited.has(String(cursor.parentPostId)) && ancestors.length < 12) {
+            visited.add(String(cursor.parentPostId));
+            const parent = await Post.findById(cursor.parentPostId);
+            if (!parent) break;
+            ancestors.unshift(await hydratePost(parent));
+            cursor = parent;
+        }
+
+        const replyDocs = await Post.find({ parentPostId: post._id }).sort({ createdAt: 1 });
+
+        return res.json({
+            post: await hydratePost(post),
+            ancestors,
+            replies: await hydratePosts(replyDocs),
+        });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
     }
-
-    const repostWrapper = {
-        id: `p_rp_${Date.now()}`,
-        authorId: req.user.id,
-        content: '',
-        parentPostId: null,
-        repostOf: rootId,
-        likes: [],
-        bookmarks: [],
-        repostsCount: 0,
-        repliesCount: 0,
-        viewsCount: 0,
-        hashtags: [],
-        mentions: [],
-        aiMeta: null,
-        createdAt: new Date().toISOString(),
-    };
-
-    mockData.posts.unshift(repostWrapper);
-    rootPost.repostsCount += 1;
-
-    pushNotification({
-        recipientId: rootPost.authorId,
-        actorId: req.user.id,
-        type: 'repost',
-        postId: rootId,
-    });
-
-    return res.json({
-        reposted: true,
-        post: hydratePost(rootPost),
-        repostEntry: hydratePost(repostWrapper),
-    });
 }
 
-export function toggleBookmark(req, res) {
-    const post = mockData.posts.find((p) => p.id === req.params.id);
-    if (!post) return res.status(404).json({ error: 'Post not found.' });
+export async function deletePost(req, res) {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(404).json({ error: 'Post not found.' });
+        }
+        const post = await Post.findById(req.params.id);
+        if (!post) return res.status(404).json({ error: 'Post not found.' });
+        if (!post.authorId.equals(req.user._id)) {
+            return res.status(403).json({ error: 'You can only delete your own posts.' });
+        }
 
-    const idx = post.bookmarks.indexOf(req.user.id);
-    if (idx >= 0) {
-        post.bookmarks.splice(idx, 1);
-    } else {
-        post.bookmarks.push(req.user.id);
+        if (post.parentPostId) {
+            await Post.findByIdAndUpdate(post.parentPostId, { $inc: { repliesCount: -1 } });
+        }
+
+        await Post.deleteMany({ $or: [{ _id: post._id }, { repostOf: post._id }] });
+        return res.json({ deletedId: String(post._id) });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
     }
-
-    return res.json({ post: hydratePost(post) });
 }
 
-export function replyToPost(req, res) {
-    const parent = mockData.posts.find((p) => p.id === req.params.id);
-    if (!parent) return res.status(404).json({ error: 'Parent post not found.' });
+export async function toggleLike(req, res) {
+    try {
+        const post = await Post.findById(req.params.id);
+        if (!post) return res.status(404).json({ error: 'Post not found.' });
 
-    const { content } = req.body;
-    if (!content?.trim()) {
-        return res.status(400).json({ error: 'Reply content cannot be empty.' });
+        const alreadyLiked = post.likes.some((id) => id.equals(req.user._id));
+        if (alreadyLiked) {
+            post.likes = post.likes.filter((id) => !id.equals(req.user._id));
+        } else {
+            post.likes.push(req.user._id);
+            await pushNotification({
+                recipientId: post.authorId,
+                actorId: req.user._id,
+                type: 'like',
+                postId: post._id,
+            });
+        }
+
+        await post.save();
+        return res.json({ post: await hydratePost(post) });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
     }
+}
 
-    parent.repliesCount += 1;
-    const { post: reply, aiReply } = buildPostRecord({
-        authorId: req.user.id,
-        content,
-        parentPostId: parent.id,
-    });
+export async function toggleRepost(req, res) {
+    try {
+        const target = await Post.findById(req.params.id);
+        if (!target) return res.status(404).json({ error: 'Post not found.' });
 
-    pushNotification({
-        recipientId: parent.authorId,
-        actorId: req.user.id,
-        type: 'reply',
-        postId: reply.id,
-    });
+        const rootId = target.repostOf || target._id;
+        const rootPost = await Post.findById(rootId);
+        if (!rootPost) return res.status(404).json({ error: 'Original post not found.' });
 
-    return res.status(201).json({
-        reply: hydratePost(reply),
-        aiReply: aiReply ? hydratePost(aiReply) : null,
-    });
+        const existing = await Post.findOne({ repostOf: rootId, authorId: req.user._id });
+        if (existing) {
+            await existing.deleteOne();
+            rootPost.repostsCount = Math.max(0, rootPost.repostsCount - 1);
+            await rootPost.save();
+            return res.json({ reposted: false, post: await hydratePost(rootPost) });
+        }
+
+        const wrapper = await Post.create({
+            authorId: req.user._id,
+            repostOf: rootId,
+        });
+
+        rootPost.repostsCount += 1;
+        await rootPost.save();
+
+        await pushNotification({
+            recipientId: rootPost.authorId,
+            actorId: req.user._id,
+            type: 'repost',
+            postId: rootId,
+        });
+
+        return res.json({
+            reposted: true,
+            post: await hydratePost(rootPost),
+            repostEntry: await hydratePost(wrapper),
+        });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+}
+
+export async function toggleBookmark(req, res) {
+    try {
+        const post = await Post.findById(req.params.id);
+        if (!post) return res.status(404).json({ error: 'Post not found.' });
+
+        const saved = post.bookmarks.some((id) => id.equals(req.user._id));
+        if (saved) {
+            post.bookmarks = post.bookmarks.filter((id) => !id.equals(req.user._id));
+        } else {
+            post.bookmarks.push(req.user._id);
+        }
+
+        await post.save();
+        return res.json({ post: await hydratePost(post) });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+}
+
+export async function replyToPost(req, res) {
+    try {
+        const parent = await Post.findById(req.params.id);
+        if (!parent) return res.status(404).json({ error: 'Parent post not found.' });
+
+        const { content } = req.body;
+        if (!content?.trim()) {
+            return res.status(400).json({ error: 'Reply content cannot be empty.' });
+        }
+
+        parent.repliesCount += 1;
+        await parent.save();
+
+        const { post: reply, aiReply } = await createPostWithOptionalAI({
+            authorId: req.user._id,
+            content,
+            parentPostId: parent._id,
+        });
+
+        await pushNotification({
+            recipientId: parent.authorId,
+            actorId: req.user._id,
+            type: 'reply',
+            postId: reply._id,
+        });
+
+        return res.status(201).json({
+            reply: await hydratePost(reply),
+            aiReply: aiReply ? await hydratePost(aiReply) : null,
+        });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
 }

@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import { connectDB } from './config/db.js';
 import authRoutes from './routes/authRoutes.js';
 import userRoutes from './routes/userRoutes.js';
 import postRoutes from './routes/postRoutes.js';
@@ -23,6 +24,9 @@ app.use('/api/users', userRoutes);
 app.use('/api/posts', postRoutes);
 app.use('/api', exploreRoutes);
 
-app.listen(PORT, () => {
-    console.log(`Backendup`);
-});
+connectDB().then(() => {
+    app.listen(PORT, () => {
+        console.log(`Backendup`);
+    });
+
+})
