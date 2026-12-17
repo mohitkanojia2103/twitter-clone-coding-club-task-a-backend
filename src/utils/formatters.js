@@ -32,8 +32,7 @@ export async function hydratePost(postDoc) {
     let repostOfPost = null;
     if (obj.repostOf && typeof obj.repostOf === 'object') {
         const orig = obj.repostOf;
-        const origAuthor =
-            orig.authorId && typeof orig.authorId === 'object' ? sanitizeUser(orig.authorId) : null;
+        const origAuthor = orig.authorId && typeof orig.authorId === 'object' ? sanitizeUser(orig.authorId) : null;
         repostOfPost = {
             ...orig,
             id: String(orig._id),
@@ -42,8 +41,11 @@ export async function hydratePost(postDoc) {
             likes: (orig.likes || []).map(String),
             bookmarks: (orig.bookmarks || []).map(String),
         };
+
+        delete repostOfPost.viewedBy;
     }
 
+    delete obj.viewedBy;
     return {
         ...obj,
         id: String(obj._id),

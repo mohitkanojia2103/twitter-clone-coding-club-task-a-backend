@@ -12,9 +12,9 @@ import {
 import { requireAuth, optionalAuth } from '../middleware/auth.js';
 
 const router = Router();
-router.get('/feed', optionalAuth, getFeed);
+router.get('/feed', requireAuth, getFeed);
 router.post('/', requireAuth, createPost);
-router.get('/:id', optionalAuth, getPostThread);
+router.get('/:id', requireAuth, getPostThread);
 router.delete('/:id', requireAuth, deletePost);
 router.post('/:id/like', requireAuth, toggleLike);
 router.post('/:id/repost', requireAuth, toggleRepost);

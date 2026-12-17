@@ -1,11 +1,20 @@
 import { User } from '../models/User.js';
 import { sanitizeUser } from '../utils/formatters.js';
+import { validatePassword } from '../utils/passwordValidator.js';
 
 export async function signup(req, res) {
     try {
-        const { username, password } = req.body;
-        if (!username?.trim() || !password?.trim()) {
-            return res.status(400).json({ error: 'Username and password are required.' });
+        const { username, password } = req.body || {};
+        if (!username || typeof username !== 'string' || !username.trim()) {
+            return res.status(400).json({ error: 'Username is required.' });
+        }
+
+        const passwordCheck = validatePassword(password);
+        if (!passwordCheck.valid) {
+            return res.status(400).json({
+                error: passwordCheck.errors[0],
+                details: passwordCheck.errors,
+            });
         }
 
         const cleanUsername = username.trim();

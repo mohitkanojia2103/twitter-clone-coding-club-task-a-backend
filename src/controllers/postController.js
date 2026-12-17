@@ -1,22 +1,58 @@
-import mongoose from 'mongoose';
-import { User } from '../models/User.js';
-import { Post } from '../models/Post.js';
-import { AIMessageMeta } from '../models/AIMessageMeta.js';
-import { hydratePost, hydratePosts, pushNotification } from '../utils/formatters.js';
+import mongoose from "mongoose";
+import { User } from "../models/User.js";
+import { Post } from "../models/Post.js";
+import { AIMessageMeta } from "../models/AIMessageMeta.js";
+import {
+    hydratePost,
+    hydratePosts,
+    pushNotification,
+} from "../utils/formatters.js";
 
 const AI_TAG_CONFIG = {
-    '@grok': { handle: 'grok', category: 'auto-routed', modelName: 'openrouter/free (auto)' },
-    '@gemini': { handle: 'gemini', category: 'direct', modelName: 'gemini via OpenRouter' },
-    '@groq': { handle: 'groq', category: 'direct', modelName: 'groq via OpenRouter' },
-    '@openrouter': { handle: 'openrouter', category: 'direct', modelName: 'openrouter/free' },
+    "@grok": {
+        handle: "grok",
+        category: "auto-routed",
+        modelName: "openrouter/free (auto)",
+    },
+    "@gemini": {
+        handle: "gemini",
+        category: "direct",
+        modelName: "gemini via OpenRouter",
+    },
+    "@groq": {
+        handle: "groq",
+        category: "direct",
+        modelName: "groq via OpenRouter",
+    },
+    "@openrouter": {
+        handle: "openrouter",
+        category: "direct",
+        modelName: "openrouter/free",
+    },
 };
 
-async function createPostWithOptionalAI({ authorId, content, parentPostId = null }) {
+async function createPostWithOptionalAI({
+    authorId,
+    content,
+    parentPostId = null,
+}) {
     const trimmed = content.trim();
     const hashtags = Array.from(new Set(trimmed.match(/#[a-zA-Z0-9_]+/g) || []));
-    const mentions = Array.from(
-        new Set((trimmed.match(/@[a-zA-Z0-9_]+/g) || []).map((m) => m.toLowerCase()))
+    const rawMentions = Array.from(
+        new Set(
+            (trimmed.match(/@[a-zA-Z0-9_]+/g) || []).map((m) => m.toLowerCase()),
+        ),
     );
+
+    const existingUsers = rawMentions.length
+        ? await User.find({ handle: { $in: rawMentions.map((m) => m.slice(1)) } })
+            .select("handle")
+            .lean()
+        : [];
+    const existingHandleSet = new Set(
+        existingUsers.map((u) => u.handle.toLowerCase()),
+    );
+    const mentions = rawMentions.filter((m) => existingHandleSet.has(m.slice(1)));
 
     const post = await Post.create({
         authorId,
@@ -24,10 +60,14 @@ async function createPostWithOptionalAI({ authorId, content, parentPostId = null
         parentPostId,
         hashtags,
         mentions,
+        viewsCount: 1,
+        viewedBy: [authorId],
     });
 
     // Stage 3 persistent placeholder (Stage 4 wires live OpenRouter completion here)
-    const matchedTag = Object.keys(AI_TAG_CONFIG).find((tag) => mentions.includes(tag));
+    const matchedTag = Object.keys(AI_TAG_CONFIG).find((tag) =>
+        mentions.includes(tag),
+    );
     let aiReply = null;
 
     if (matchedTag) {
@@ -37,7 +77,7 @@ async function createPostWithOptionalAI({ authorId, content, parentPostId = null
         if (aiBot) {
             const replyDoc = await Post.create({
                 authorId: aiBot._id,
-                content: `[Persisted · ${matchedTag}] Saved to MongoDB! Stage 4 will replace this with live OpenRouter inference for "${trimmed.slice(0, 65)}${trimmed.length > 65 ? '...' : ''}".`,
+                content: `[Persisted · ${matchedTag}] Saved to MongoDB! Stage 4 will replace this with live OpenRouter inference for "${trimmed.slice(0, 65)}${trimmed.length > 65 ? "..." : ""}".`,
                 parentPostId: post._id,
             });
 
@@ -45,7 +85,7 @@ async function createPostWithOptionalAI({ authorId, content, parentPostId = null
                 postId: replyDoc._id,
                 triggeredTag: matchedTag,
                 routedCategory: cfg.category,
-                provider: 'openrouter',
+                provider: "openrouter",
                 modelName: cfg.modelName,
                 latencyMs: 190,
             });
@@ -61,7 +101,7 @@ async function createPostWithOptionalAI({ authorId, content, parentPostId = null
             await pushNotification({
                 recipientId: authorId,
                 actorId: aiBot._id,
-                type: 'ai_reply',
+                type: "ai_reply",
                 postId: replyDoc._id,
             });
         }
@@ -72,10 +112,10 @@ async function createPostWithOptionalAI({ authorId, content, parentPostId = null
 
 export async function getFeed(req, res) {
     try {
-        const tab = (req.query.tab || 'foryou').toLowerCase();
+        const tab = (req.query.tab || "foryou").toLowerCase();
         const filter = { parentPostId: null };
 
-        if (tab === 'following' && req.user) {
+        if (tab === "following") {
             filter.authorId = { $in: [req.user._id, ...req.user.following] };
         }
 
@@ -90,10 +130,10 @@ export async function createPost(req, res) {
     try {
         const { content } = req.body;
         if (!content?.trim()) {
-            return res.status(400).json({ error: 'Post content cannot be empty.' });
+            return res.status(400).json({ error: "Post content cannot be empty." });
         }
         if (content.trim().length > 280) {
-            return res.status(400).json({ error: 'Post exceeds 280 characters.' });
+            return res.status(400).json({ error: "Post exceeds 280 characters." });
         }
 
         const { post, aiReply } = await createPostWithOptionalAI({
@@ -114,23 +154,40 @@ export async function createPost(req, res) {
 export async function getPostThread(req, res) {
     try {
         if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-            return res.status(404).json({ error: 'Post not found.' });
+            return res.status(404).json({ error: "Post not found." });
         }
 
-        const post = await Post.findByIdAndUpdate(
-            req.params.id,
-            { $inc: { viewsCount: 1 } },
-            { new: true }
-        );
+        let post = null;
+        //Increment only if this logged in user not seen the post
+        if (req.user) {
+            post = await Post.findOneAndUpdate(
+                { _id: req.params.id, viewedBy: { $ne: req.user._id } },
+                {
+                    $addToSet: { viewedBy: req.user._id },
+                    $inc: { viewsCount: 1 },
+                },
+                { new: true },
+            );
+        }
+
+        // If viewed by user
         if (!post) {
-            return res.status(404).json({ error: 'Post not found.' });
+            post = await Post.findById(req.params.id);
+        }
+
+        if (!post) {
+            return res.status(404).json({ error: "Post not found." });
         }
 
         const ancestors = [];
         let cursor = post;
         const visited = new Set([String(post._id)]);
 
-        while (cursor?.parentPostId && !visited.has(String(cursor.parentPostId)) && ancestors.length < 12) {
+        while (
+            cursor?.parentPostId &&
+            !visited.has(String(cursor.parentPostId)) &&
+            ancestors.length < 12
+        ) {
             visited.add(String(cursor.parentPostId));
             const parent = await Post.findById(cursor.parentPostId);
             if (!parent) break;
@@ -138,7 +195,9 @@ export async function getPostThread(req, res) {
             cursor = parent;
         }
 
-        const replyDocs = await Post.find({ parentPostId: post._id }).sort({ createdAt: 1 });
+        const replyDocs = await Post.find({ parentPostId: post._id }).sort({
+            createdAt: 1,
+        });
 
         return res.json({
             post: await hydratePost(post),
@@ -153,16 +212,20 @@ export async function getPostThread(req, res) {
 export async function deletePost(req, res) {
     try {
         if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-            return res.status(404).json({ error: 'Post not found.' });
+            return res.status(404).json({ error: "Post not found." });
         }
         const post = await Post.findById(req.params.id);
-        if (!post) return res.status(404).json({ error: 'Post not found.' });
+        if (!post) return res.status(404).json({ error: "Post not found." });
         if (!post.authorId.equals(req.user._id)) {
-            return res.status(403).json({ error: 'You can only delete your own posts.' });
+            return res
+                .status(403)
+                .json({ error: "You can only delete your own posts." });
         }
 
         if (post.parentPostId) {
-            await Post.findByIdAndUpdate(post.parentPostId, { $inc: { repliesCount: -1 } });
+            await Post.findByIdAndUpdate(post.parentPostId, {
+                $inc: { repliesCount: -1 },
+            });
         }
 
         await Post.deleteMany({ $or: [{ _id: post._id }, { repostOf: post._id }] });
@@ -175,7 +238,7 @@ export async function deletePost(req, res) {
 export async function toggleLike(req, res) {
     try {
         const post = await Post.findById(req.params.id);
-        if (!post) return res.status(404).json({ error: 'Post not found.' });
+        if (!post) return res.status(404).json({ error: "Post not found." });
 
         const alreadyLiked = post.likes.some((id) => id.equals(req.user._id));
         if (alreadyLiked) {
@@ -185,7 +248,7 @@ export async function toggleLike(req, res) {
             await pushNotification({
                 recipientId: post.authorId,
                 actorId: req.user._id,
-                type: 'like',
+                type: "like",
                 postId: post._id,
             });
         }
@@ -200,13 +263,17 @@ export async function toggleLike(req, res) {
 export async function toggleRepost(req, res) {
     try {
         const target = await Post.findById(req.params.id);
-        if (!target) return res.status(404).json({ error: 'Post not found.' });
+        if (!target) return res.status(404).json({ error: "Post not found." });
 
         const rootId = target.repostOf || target._id;
         const rootPost = await Post.findById(rootId);
-        if (!rootPost) return res.status(404).json({ error: 'Original post not found.' });
+        if (!rootPost)
+            return res.status(404).json({ error: "Original post not found." });
 
-        const existing = await Post.findOne({ repostOf: rootId, authorId: req.user._id });
+        const existing = await Post.findOne({
+            repostOf: rootId,
+            authorId: req.user._id,
+        });
         if (existing) {
             await existing.deleteOne();
             rootPost.repostsCount = Math.max(0, rootPost.repostsCount - 1);
@@ -225,7 +292,7 @@ export async function toggleRepost(req, res) {
         await pushNotification({
             recipientId: rootPost.authorId,
             actorId: req.user._id,
-            type: 'repost',
+            type: "repost",
             postId: rootId,
         });
 
@@ -242,7 +309,7 @@ export async function toggleRepost(req, res) {
 export async function toggleBookmark(req, res) {
     try {
         const post = await Post.findById(req.params.id);
-        if (!post) return res.status(404).json({ error: 'Post not found.' });
+        if (!post) return res.status(404).json({ error: "Post not found." });
 
         const saved = post.bookmarks.some((id) => id.equals(req.user._id));
         if (saved) {
@@ -261,11 +328,12 @@ export async function toggleBookmark(req, res) {
 export async function replyToPost(req, res) {
     try {
         const parent = await Post.findById(req.params.id);
-        if (!parent) return res.status(404).json({ error: 'Parent post not found.' });
+        if (!parent)
+            return res.status(404).json({ error: "Parent post not found." });
 
         const { content } = req.body;
         if (!content?.trim()) {
-            return res.status(400).json({ error: 'Reply content cannot be empty.' });
+            return res.status(400).json({ error: "Reply content cannot be empty." });
         }
 
         parent.repliesCount += 1;
@@ -280,7 +348,7 @@ export async function replyToPost(req, res) {
         await pushNotification({
             recipientId: parent.authorId,
             actorId: req.user._id,
-            type: 'reply',
+            type: "reply",
             postId: reply._id,
         });
 

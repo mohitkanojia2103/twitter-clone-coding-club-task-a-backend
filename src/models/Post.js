@@ -12,6 +12,7 @@ const postSchema = new mongoose.Schema(
         repostsCount: { type: Number, default: 0 },
         repliesCount: { type: Number, default: 0 },
         viewsCount: { type: Number, default: 1 },
+        viewedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
         hashtags: [{ type: String, index: true }],
         mentions: [{ type: String }],
         aiMeta: { type: mongoose.Schema.Types.ObjectId, ref: 'AIMessageMeta', default: null },
