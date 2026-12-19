@@ -7,29 +7,83 @@ import {
     hydratePosts,
     pushNotification,
 } from "../utils/formatters.js";
+import { callOpenRouter } from "../services/llmService.js";
 
 const AI_TAG_CONFIG = {
     "@grok": {
         handle: "grok",
         category: "auto-routed",
-        modelName: "openrouter/free (auto)",
+        modelName: "nvidia/nemotron-3.5-super-vl:free",
+        systemPrompt: [
+            'You are a strict query router for an Twitter-style social app.',
+            'Classify the user query (using conversation history if present) into EXACTLY ONE category:',
+            '- coding: programming, debugging, algorithms, SQL, APIs, commands, code review',
+            '- fact_check: verifying claims, myths, history, science facts, dates, true/false checks',
+            '- creative: poems, stories, jokes, taglines, scripts, brainstorming, rewriting in a style',
+            '- generic: general chat, summaries, everyday questions, opinions, advice, anything else',
+            'Output ONLY the exact category word (coding, fact_check, creative, or generic). No punctuation or explanation.',
+        ]
     },
-    "@gemini": {
-        handle: "gemini",
+    "@code_ai": {
+        handle: "code_ai",
         category: "direct",
-        modelName: "gemini via OpenRouter",
+        modelName: "nvidia/nemotron-3.5-super-vl:free",
+        systemPrompt:
+            '',
     },
-    "@groq": {
-        handle: "groq",
+    "@creative_ai": {
+        handle: "creative_ai",
         category: "direct",
-        modelName: "groq via OpenRouter",
+        modelName: "nvidia/nemotron-3.5-super-vl:free",
+        systemPrompt:
+            '',
     },
-    "@openrouter": {
-        handle: "openrouter",
+    "@factcheck_ai": {
+        handle: "factcheck_ai",
         category: "direct",
-        modelName: "openrouter/free",
+        modelName: "nvidia/nemotron-3.5-super-vl:free",
+        systemPrompt:
+            '',
+    },
+    "@gharwala_ai": {
+        handle: "gharwala_ai",
+        category: "direct",
+        modelName: "nvidia/nemotron-3.5-super-vl:free",
+        systemPrompt:
+            '',
+
     },
 };
+
+async function buildChatMessages({ parentPostId, currentContent, systemPrompt }) {
+    const messages = [];
+    let parentId = parentPostId;
+
+    while (parentId) {
+        const parent = await Post.findById(parentId)
+            .select("authorId content parentPostId")
+            .lean();
+        if (!parent) break;
+
+        const author = await User.findById(parent.authorId)
+            .select("handle isAI")
+            .lean();
+
+        messages.unshift({
+            role: author?.isAI ? "assistant" : "user",
+            content: author?.isAI
+                ? parent.content
+                : `@${author?.handle || "user"}: ${parent.content}`,
+        });
+
+        parentId = parent.parentPostId;
+    }
+
+    messages.unshift({ role: "system", content: systemPrompt });
+    messages.push({ role: "user", content: currentContent });
+
+    return messages;
+}
 
 async function createPostWithOptionalAI({
     authorId,
@@ -75,9 +129,29 @@ async function createPostWithOptionalAI({
         const aiBot = await User.findOne({ handle: cfg.handle });
 
         if (aiBot) {
+
+            const chatMessages = await buildChatMessages({
+                parentPostId,
+                currentContent: trimmed,
+                systemPrompt:
+                    cfg.systemPrompt,
+            });
+            
+            const model = cfg.modelName;
+            const openRouterResult = await callOpenRouter({
+                model,
+                messages: chatMessages,
+            });
+
+            const replyContent = openRouterResult.error
+                ? `AI error (${matchedTag}): ${openRouterResult.error}`
+                : openRouterResult.content;
+
+            
+            
             const replyDoc = await Post.create({
                 authorId: aiBot._id,
-                content: `[Persisted · ${matchedTag}] Saved to MongoDB! Stage 4 will replace this with live OpenRouter inference for "${trimmed.slice(0, 65)}${trimmed.length > 65 ? "..." : ""}".`,
+                content: replyContent,
                 parentPostId: post._id,
             });
 
@@ -87,7 +161,10 @@ async function createPostWithOptionalAI({
                 routedCategory: cfg.category,
                 provider: "openrouter",
                 modelName: cfg.modelName,
-                latencyMs: 190,
+                promptTokens:openRouterResult.promptTokens,
+                completionTokens:openRouterResult.completionTokens,
+                latencyMs: openRouterResult.latency,
+
             });
 
             replyDoc.aiMeta = metaDoc._id;
