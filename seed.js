@@ -74,9 +74,9 @@ const SEED_USERS = [
         onboarded: true,
     },
     {
-        username: 'BeingSalmanKhan',
+        username: 'beingsalmankhan',
         password: 'password123',
-        handle: '@BeingSalmanKhan',
+        handle: 'beingsalmankhan',
         name: 'Salman Khan',
         bio: 'Film actor, artist, painter, humanitarian.',
         avatarColor: '#1D9BF0',
@@ -387,6 +387,60 @@ const SEED_POSTS = [
         viewsCount: 780,
         minutesAgo: 18,
     },
+    {
+        seedKey: 'seed_post_19',
+        authorHandle: 'beingsalmankhan',
+        content: 'Mein toh aisa he hoon',
+        likesHandles: ['mohit32kanojia', 'messi', 'neymarjr'],
+        repostsCount: 35,
+        viewsCount: 1420,
+        minutesAgo: 15,
+    },
+    {
+        seedKey: 'seed_post_20',
+        authorHandle: 'beingsalmankhan',
+        content: 'enjoy',
+        likesHandles: ['mohit32kanojia', 'cristiano'],
+        repostsCount: 28,
+        viewsCount: 1180,
+        minutesAgo: 12,
+    },
+    {
+        seedKey: 'seed_post_21',
+        authorHandle: 'beingsalmankhan',
+        content: 'Let it go na',
+        likesHandles: ['mohit32kanojia', 'luissuarez'],
+        repostsCount: 24,
+        viewsCount: 960,
+        minutesAgo: 9,
+    },
+    {
+        seedKey: 'seed_post_22',
+        authorHandle: 'beingsalmankhan',
+        content: 'Thought for today , aaj bhi kuch mat socho',
+        likesHandles: ['mohit32kanojia', 'kmbappe', 'neymarjr'],
+        repostsCount: 41,
+        viewsCount: 1650,
+        minutesAgo: 7,
+    },
+    {
+        seedKey: 'seed_post_23',
+        authorHandle: 'beingsalmankhan',
+        content: 'Does nt matter yaar',
+        likesHandles: ['mohit32kanojia', 'erlinghaaland'],
+        repostsCount: 19,
+        viewsCount: 840,
+        minutesAgo: 4,
+    },
+    {
+        seedKey: 'seed_post_24',
+        authorHandle: 'beingsalmankhan',
+        content: "Zinta's team won kya",
+        likesHandles: ['mohit32kanojia', 'messi', 'lamineyamal'],
+        repostsCount: 33,
+        viewsCount: 1310,
+        minutesAgo: 2,
+    },
 ];
 
 async function seed() {
@@ -489,12 +543,10 @@ async function seed() {
         }
     }
 
-    // 4. Update repliesCount on parent posts
     for (const [parentId, count] of Object.entries(replyCountTracker)) {
         await Post.updateOne({ _id: parentId }, { $set: { repliesCount: count } });
     }
 
-    // 5. Seed initial notifications
     const existingAlerts = await Notification.countDocuments({
         recipientId: userMap.mohit32kanojia._id,
     });
@@ -544,3 +596,4 @@ seed().catch((err) => {
     console.error('Seed failed:', err);
     process.exit(1);
 });
+

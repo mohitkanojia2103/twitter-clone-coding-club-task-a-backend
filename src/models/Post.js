@@ -4,7 +4,7 @@ const postSchema = new mongoose.Schema(
     {
         seedKey: { type: String, unique: true, sparse: true },
         authorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-        content: { type: String, default: '', maxlength: 500 },
+        content: { type: String, default: '' },
         parentPostId: { type: mongoose.Schema.Types.ObjectId, ref: 'Post', default: null, index: true },
         repostOf: { type: mongoose.Schema.Types.ObjectId, ref: 'Post', default: null },
         likes: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],

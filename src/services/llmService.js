@@ -30,11 +30,12 @@ async function runSingleCompletion({ client, model, messages, timeoutMs }) {
         {
             model,
             messages,
-
+            max_tokens:2000
         },
         { timeout: timeoutMs }
     );
-
+    
+    
     const latencyMs = Date.now() - start;
     const content = completion.choices?.[0]?.message?.content?.trim() || '';
     if (!content) {
