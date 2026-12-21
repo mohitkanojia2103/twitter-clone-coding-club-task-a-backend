@@ -93,7 +93,7 @@ export async function getUserByHandle(req, res) {
             followingList,
         }
 
-        await cacheSet(key, {user:response,dirty:0}, 500);
+        await cacheSet(key, {user:response,dirty:0}, 300);
 
         return res.json(response);
     } catch (err) {
@@ -106,9 +106,8 @@ export async function updateProfile(req, res) {
 
         const key = `user:handle:${req.user.handle}`;
         const cached = await cacheGet(key);
-        console.log(cached);
-
-
+        
+        
         const { name, bio, avatarColor } = req.body;
         if (name !== undefined && name.trim()) req.user.name = name.trim();
         if (bio !== undefined) req.user.bio = bio.trim();
@@ -118,7 +117,7 @@ export async function updateProfile(req, res) {
         console.log(req.user);
 
         if (cached) {
-            await cacheSet(key, {...cached,dirty:1}, 500);
+            await cacheSet(key, {...cached,dirty:1}, 300);
         }
 
 
@@ -171,10 +170,10 @@ export async function toggleFollow(req, res) {
 
 
         if (cachedTargetUser) {
-            await cacheSet(targetUserKey, {...cachedTargetUser,dirty:1}, 500);
+            await cacheSet(targetUserKey, {...cachedTargetUser,dirty:1}, 300);
         }
         if (cachedUser) {
-            await cacheSet(userKey, {...cachedUser,dirty:1}, 500);
+            await cacheSet(userKey, {...cachedUser,dirty:1}, 300);
         }
 
         return res.json({

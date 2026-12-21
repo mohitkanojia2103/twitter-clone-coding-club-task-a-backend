@@ -2,6 +2,7 @@ import { User } from '../models/User.js';
 import { Post } from '../models/Post.js';
 import { Notification } from '../models/Notification.js';
 import { sanitizeUser, hydratePost, hydratePosts } from '../utils/formatters.js';
+import { cacheGet, cacheSet } from '../services/redisService.js';
 
 export async function searchAll(req, res) {
     try {
@@ -40,6 +41,13 @@ export async function searchAll(req, res) {
 
 export async function getTrends(req, res) {
     try {
+
+        const trendsKey = 'trending:hashtags';
+        const cachedTrends = await cacheGet(trendsKey);
+        if(cachedTrends && !cachedTrends.dirty){
+            return res.json({trends: cachedTrends.trends});
+        }
+
         const agg = await Post.aggregate([
             { $match: { hashtags: { $exists: true, $ne: [] } } },
             { $unwind: '$hashtags' },
@@ -49,6 +57,9 @@ export async function getTrends(req, res) {
         ]);
 
         const trends = agg.map((item) => ({ tag: item._id, count: item.count }));
+
+        await cacheSet(trendsKey,{trends,dirty:0},300);
+
         return res.json({ trends });
     } catch (err) {
         return res.status(500).json({ error: err.message });

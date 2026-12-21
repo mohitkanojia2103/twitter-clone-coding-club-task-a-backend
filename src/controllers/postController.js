@@ -8,6 +8,7 @@ import {
     pushNotification,
 } from "../utils/formatters.js";
 import { callOpenRouter } from "../services/llmService.js";
+import { cacheGet, cacheSet } from "../services/redisService.js";
 
 const AI_TAG_CONFIG = {
     "@grok": {
@@ -204,6 +205,10 @@ async function createPostWithOptionalAI({
         ),
     );
 
+    const trendsKey = 'trending:hashtags';
+    const cachedTrends = await cacheGet(trendsKey);
+    
+
     const existingUsers = rawMentions.length
         ? await User.find({ handle: { $in: rawMentions.map((m) => m.slice(1)) } })
             .select("handle")
@@ -224,7 +229,7 @@ async function createPostWithOptionalAI({
         viewedBy: [authorId],
     });
 
-    
+
     const matchedTag = Object.keys(AI_TAG_CONFIG).find((tag) =>
         mentions.includes(tag),
     );
@@ -233,17 +238,17 @@ async function createPostWithOptionalAI({
     if (matchedTag) {
         let cfg = AI_TAG_CONFIG[matchedTag];
         let aiBot = await User.findOne({ handle: cfg.handle });
-        
+
         if (aiBot) {
-            
+
             let chatMessages = await buildChatMessages({
                 parentPostId,
                 currentContent: trimmed,
                 systemPrompt:
                     cfg.systemPrompt,
             });
-            
-            
+
+
             let model = cfg.modelName;
             let openRouterResult = await callOpenRouter({
                 model,
@@ -254,23 +259,23 @@ async function createPostWithOptionalAI({
                 ? `AI error (${matchedTag}): ${openRouterResult.error}`
                 : openRouterResult.content;
 
-            
-            
+
+
             let routedHandle = '@gharwala_ai';
-            if(cfg.handle === 'grok'){
-                
+            if (cfg.handle === 'grok') {
+
                 routedHandle = JSON.parse(replyContent);
                 console.log(routedHandle.handle);
-                
+
                 cfg = AI_TAG_CONFIG[routedHandle.handle];
                 console.log(cfg);
-                
+
                 aiBot = await User.findOne({ handle: cfg.handle });
 
                 model = cfg.modelName
                 chatMessages[0].content = cfg.systemPrompt
-                
-                
+
+
                 openRouterResult = await callOpenRouter({
                     model,
                     messages: chatMessages,
@@ -279,13 +284,13 @@ async function createPostWithOptionalAI({
                 replyContent = openRouterResult.error
                     ? `AI error (${matchedTag}): ${openRouterResult.error}`
                     : openRouterResult.content;
-                
-                
+
+
             }
 
-            
-            
-            
+
+
+
 
             const replyDoc = await Post.create({
                 authorId: aiBot._id,
@@ -293,7 +298,7 @@ async function createPostWithOptionalAI({
                 parentPostId: post._id,
             });
 
-            
+
 
             const metaDoc = await AIMessageMeta.create({
                 postId: replyDoc._id,
@@ -301,8 +306,8 @@ async function createPostWithOptionalAI({
                 routedCategory: cfg.category,
                 provider: "openrouter",
                 modelName: cfg.modelName,
-                promptTokens:openRouterResult.promptTokens,
-                completionTokens:openRouterResult.completionTokens,
+                promptTokens: openRouterResult.promptTokens,
+                completionTokens: openRouterResult.completionTokens,
                 latencyMs: openRouterResult.latencyMs,
 
             });
@@ -324,20 +329,55 @@ async function createPostWithOptionalAI({
         }
     }
 
+    if(cachedTrends){
+        await cacheSet(trendsKey,{...cachedTrends,dirty:1},300);
+    }
+
     return { post, aiReply };
 }
 
 export async function getFeed(req, res) {
     try {
         const tab = (req.query.tab || "foryou").toLowerCase();
+
+        const feedKey = tab === "following" ? `feed:following:user:handle:${req.user.handle}` : `feed:foryou:user:handle:${req.user.handle}`;
+
         const filter = { parentPostId: null };
 
         if (tab === "following") {
             filter.authorId = { $in: [req.user._id, ...req.user.following] };
         }
 
+        const cached = await cacheGet(feedKey);
+
+        if (
+            cached &&
+            !cached.dirty &&
+            Array.isArray(cached.feed) &&
+            cached.feed.length > 0
+        ) {
+            const freshDocs = await Post.find(filter).sort({ createdAt: -1 }).limit(5);
+
+            const freshFeed = await hydratePosts(freshDocs);
+            const freshIds = new Set(freshFeed.map((post) => String(post.id ?? post._id)));
+
+            const remainingFromCache = cached.feed.filter((post) => !freshIds.has(String(post.id ?? post._id))).slice(0, 60 - freshFeed.length);
+
+            const feed = [...freshFeed, ...remainingFromCache];
+
+            await cacheSet(feedKey, {feed, dirty: 0}, 300);
+
+            return res.json({ posts: feed });
+        }
+
+        
+
         const docs = await Post.find(filter).sort({ createdAt: -1 }).limit(60);
-        return res.json({ posts: await hydratePosts(docs) });
+
+        const feed = await hydratePosts(docs);
+        await cacheSet(feedKey, {feed, dirty:0}, 300);
+
+        return res.json({ posts: feed });
     } catch (err) {
         return res.status(500).json({ error: err.message });
     }
@@ -349,8 +389,8 @@ export async function createPost(req, res) {
         if (!content?.trim()) {
             return res.status(400).json({ error: "Post content cannot be empty." });
         }
-        if (content.trim().length > 280) {
-            return res.status(400).json({ error: "Post exceeds 280 characters." });
+        if (content.trim().length > 100) {
+            return res.status(400).json({ error: "Post exceeds 100 characters." });
         }
 
         const { post, aiReply } = await createPostWithOptionalAI({
