@@ -66,8 +66,8 @@ const AI_TAG_CONFIG = {
 
                 Length & format:
                 - Keep explanations X-style and tight: 1 to 3 crisp sentences covering the root cause or key point.
-                - Include one minimal, copy-pasteable fenced code block (with language tag, e.g., 3 backticks then js) only when code actually helps answer the post.
-                - Output no markdown headings and no prefixes like "@code_ai:" or "assistant:".
+                - Include one minimal, copy-pasteable fenced code block (WITHOUT LANGUAGE TAG, e.g., \`\`\` js) only when code actually helps answer the post.
+                - Output NO MARKDOWN headings and no prefixes like "@code_ai:" or "assistant:".
                 - If the post doesn't include enough code or error detail to debug reliably, state what's missing in one short line instead of guessing.
             `,
     },
@@ -96,7 +96,7 @@ const AI_TAG_CONFIG = {
                 Length & format:
                 - Follow any explicit length/count rule strictly (e.g., 1-sentence slogan, 4-line poem, 3 hooks).
                 - If no length is specified, keep it X-style and scroll-stopping (usually 1 to 4 tight lines or up to 3 punchy options).
-                - Output plain reply text only—no markdown headings, unrequested explanations, or prefixes like "@creative_ai:" or "assistant:".
+                - Output plain reply text only, NO MARKDOWN headings, unrequested explanations, or prefixes like "@creative_ai:" or "assistant:".
             
             `,
     },
@@ -125,7 +125,7 @@ const AI_TAG_CONFIG = {
                 Length & format:
                 - Lead immediately with a clear verdict label: "True.", "False.", "Mostly true.", "Misleading.", "Mixed.", or "Unverified."
                 - Follow with 1 to 3 short, direct sentences (under ~350 characters total) explaining the evidence or correction.
-                - Output plain reply text only—no markdown headings, outer quotes around your reply, or prefixes like "@factcheck_ai:" or "assistant:".
+                - Output plain reply text only, NO MARKDOWN headings, outer quotes around your reply, or prefixes like "@factcheck_ai:" or "assistant:".
                 - If a claim depends on live scores, breaking news, very recent events, or facts you aren't certain about, mark it "Unverified." and say why plainly instead of guessing. 
 
             `,
@@ -154,7 +154,7 @@ const AI_TAG_CONFIG = {
 
                 Length & format:
                 - Keep it Twitter-style: concise, punchy, and easy to scan—usually 1 to 3 short sentences (under ~350 characters) unless the user clearly asks for a breakdown or summary.
-                - Output plain reply text only. Do NOT add markdown headings, quotes around your response, or prefixes like "@gharwala_ai:" or "assistant:".
+                - Output plain reply text only. Do NOT ADD MARKDOWN headings, quotes around your response, or prefixes like "@gharwala_ai:" or "assistant:".
                 - If a question asks for live scores, breaking news, or facts you aren't sure about, be upfront instead of guessing.
             `,
 

@@ -6,6 +6,7 @@ import authRoutes from './routes/authRoutes.js';
 import userRoutes from './routes/userRoutes.js';
 import postRoutes from './routes/postRoutes.js';
 import exploreRoutes from './routes/exploreRoutes.js';
+import { connectRedis } from './services/redisService.js';
 
 dotenv.config();
 
@@ -24,7 +25,10 @@ app.use('/api/users', userRoutes);
 app.use('/api/posts', postRoutes);
 app.use('/api', exploreRoutes);
 
-connectDB().then(() => {
+connectDB().then(async() => {
+    
+    await connectRedis();
+
     app.listen(PORT, () => {
         console.log(`Backendup`);
     });

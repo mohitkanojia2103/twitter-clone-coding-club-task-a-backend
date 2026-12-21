@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { User } from '../models/User.js';
 import { Post } from '../models/Post.js';
 import { sanitizeUser, hydratePosts, pushNotification } from '../utils/formatters.js';
+import { cacheDel, cacheGet, cacheSet } from '../services/redisService.js';
 
 export async function completeOnboarding(req, res) {
     try {
@@ -49,15 +50,25 @@ export async function completeOnboarding(req, res) {
 export async function getUserByHandle(req, res) {
     try {
         const cleanHandle = req.params.handle.toLowerCase().replace(/^@/, '');
+
+        const key = `user:handle:${cleanHandle}`;
+        const cached = await cacheGet(key);
+
+
+        if (cached && !cached.dirty) {
+            return res.json(cached.user)
+        }
+
+
         const user = await User.findOne({ handle: cleanHandle })
             .populate('followers')
             .populate('following');
 
-        
+
         if (!user) {
             return res.status(404).json({ error: 'User not found.' });
         }
-        
+
         const followersList = (user.followers || []).map(sanitizeUser);
         const followingList = (user.following || []).map(sanitizeUser);
 
@@ -73,14 +84,18 @@ export async function getUserByHandle(req, res) {
             hydratePosts(likedDocs),
         ]);
 
-        return res.json({
+        const response = {
             user: sanitizeUser(user),
             posts,
             replies,
             likes,
             followersList,
             followingList,
-        });
+        }
+
+        await cacheSet(key, {user:response,dirty:0}, 500);
+
+        return res.json(response);
     } catch (err) {
         return res.status(500).json({ error: err.message });
     }
@@ -88,11 +103,24 @@ export async function getUserByHandle(req, res) {
 
 export async function updateProfile(req, res) {
     try {
+
+        const key = `user:handle:${req.user.handle}`;
+        const cached = await cacheGet(key);
+        console.log(cached);
+
+
         const { name, bio, avatarColor } = req.body;
         if (name !== undefined && name.trim()) req.user.name = name.trim();
         if (bio !== undefined) req.user.bio = bio.trim();
         if (avatarColor) req.user.avatarColor = avatarColor;
         await req.user.save();
+
+        console.log(req.user);
+
+        if (cached) {
+            await cacheSet(key, {...cached,dirty:1}, 500);
+        }
+
 
         return res.json({ user: sanitizeUser(req.user) });
     } catch (err) {
@@ -106,6 +134,16 @@ export async function toggleFollow(req, res) {
             return res.status(404).json({ error: 'Target user not found.' });
         }
         const target = await User.findById(req.params.id);
+        // console.log(target);
+
+        const targetUserKey = `user:handle:${target.handle}`;
+        const cachedTargetUser = await cacheGet(targetUserKey);
+
+        const userKey = `user:handle:${req.user.handle}`
+        const cachedUser = await cacheGet(userKey);
+        // console.log(cachedUser);
+
+
         if (!target) {
             return res.status(404).json({ error: 'Target user not found.' });
         }
@@ -128,6 +166,16 @@ export async function toggleFollow(req, res) {
         }
 
         await Promise.all([req.user.save(), target.save()]);
+
+        // console.log(req.user);
+
+
+        if (cachedTargetUser) {
+            await cacheSet(targetUserKey, {...cachedTargetUser,dirty:1}, 500);
+        }
+        if (cachedUser) {
+            await cacheSet(userKey, {...cachedUser,dirty:1}, 500);
+        }
 
         return res.json({
             following: !isFollowing,
