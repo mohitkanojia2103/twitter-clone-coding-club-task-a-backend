@@ -207,6 +207,7 @@ async function createPostWithOptionalAI({
 
     const trendsKey = 'trending:hashtags';
     const cachedTrends = await cacheGet(trendsKey);
+
     
 
     const existingUsers = rawMentions.length
@@ -333,6 +334,8 @@ async function createPostWithOptionalAI({
         await cacheSet(trendsKey,{...cachedTrends,dirty:1},300);
     }
 
+    
+
     return { post, aiReply };
 }
 
@@ -393,11 +396,18 @@ export async function createPost(req, res) {
             return res.status(400).json({ error: "Post exceeds 100 characters." });
         }
 
+        const userKey = `user:handle:${req.user.handle}`;
+        const cachedUser = await cacheGet(userKey);
+
         const { post, aiReply } = await createPostWithOptionalAI({
             authorId: req.user._id,
             content,
             parentPostId: null,
         });
+
+        if (cachedUser) {
+            await cacheSet(userKey, {...cachedUser,dirty:1}, 300);
+        }
 
         return res.status(201).json({
             post: await hydratePost(post),
@@ -413,6 +423,8 @@ export async function getPostThread(req, res) {
         if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
             return res.status(404).json({ error: "Post not found." });
         }
+
+       
 
         let post = null;
         //Increment only if this logged in user not seen the post
@@ -456,8 +468,17 @@ export async function getPostThread(req, res) {
             createdAt: 1,
         });
 
+    
+        const hydrated_post = await hydratePost(post);
+
+        const postAuthorKey = `user:handle:${hydrated_post.author.handle}`;
+        const cached = await cacheGet(postAuthorKey);
+        if (cached) {
+            await cacheSet(postAuthorKey, {...cached,dirty:1}, 300);
+        }
+
         return res.json({
-            post: await hydratePost(post),
+            post: hydrated_post,
             ancestors,
             replies: await hydratePosts(replyDocs),
         });
@@ -472,6 +493,16 @@ export async function deletePost(req, res) {
             return res.status(404).json({ error: "Post not found." });
         }
         const post = await Post.findById(req.params.id);
+
+        const userKey = `user:handle:${req.user.handle}`;
+        const cached = await cacheGet(userKey);
+
+        const forYouFeedKey = `feed:foryou:user:handle:${req.user.handle}`;
+        const followingFeedKey = `feed:following:user:handle:${req.user.handle}` ;
+        const cachedForYouFeed = await cacheGet(forYouFeedKey);
+        const cachedFollowingFeed = await cacheGet(followingFeedKey);
+
+
         if (!post) return res.status(404).json({ error: "Post not found." });
         if (!post.authorId.equals(req.user._id)) {
             return res
@@ -484,8 +515,20 @@ export async function deletePost(req, res) {
                 $inc: { repliesCount: -1 },
             });
         }
-
+        
         await Post.deleteMany({ $or: [{ _id: post._id }, { repostOf: post._id }] });
+
+        if (cached) {
+            await cacheSet(userKey, {...cached,dirty:1}, 300);
+        }
+        if(cachedForYouFeed){
+            await cacheSet(forYouFeedKey, {...cachedForYouFeed,dirty:1}, 300);
+        }
+
+        if(cachedFollowingFeed){
+            await cacheSet(followingFeedKey, {...cachedFollowingFeed,dirty:1}, 300);
+        }
+
         return res.json({ deletedId: String(post._id) });
     } catch (err) {
         return res.status(500).json({ error: err.message });
@@ -496,6 +539,9 @@ export async function toggleLike(req, res) {
     try {
         const post = await Post.findById(req.params.id);
         if (!post) return res.status(404).json({ error: "Post not found." });
+
+        const key = `user:handle:${req.user.handle}`;
+        const cached = await cacheGet(key);
 
         const alreadyLiked = post.likes.some((id) => id.equals(req.user._id));
         if (alreadyLiked) {
@@ -510,6 +556,10 @@ export async function toggleLike(req, res) {
             });
         }
 
+        if (cached) {
+            await cacheSet(key, {...cached,dirty:1}, 300);
+        }
+
         await post.save();
         return res.json({ post: await hydratePost(post) });
     } catch (err) {
@@ -521,6 +571,9 @@ export async function toggleRepost(req, res) {
     try {
         const target = await Post.findById(req.params.id);
         if (!target) return res.status(404).json({ error: "Post not found." });
+
+        const key = `user:handle:${req.user.handle}`;
+        const cached = await cacheGet(key);
 
         const rootId = target.repostOf || target._id;
         const rootPost = await Post.findById(rootId);
@@ -553,6 +606,10 @@ export async function toggleRepost(req, res) {
             postId: rootId,
         });
 
+        if (cached) {
+            await cacheSet(key, {...cached,dirty:1}, 300);
+        }
+
         return res.json({
             reposted: true,
             post: await hydratePost(rootPost),
@@ -568,11 +625,18 @@ export async function toggleBookmark(req, res) {
         const post = await Post.findById(req.params.id);
         if (!post) return res.status(404).json({ error: "Post not found." });
 
+        const key = `user:handle:${req.user.handle}`;
+        const cached = await cacheGet(key);
+
         const saved = post.bookmarks.some((id) => id.equals(req.user._id));
         if (saved) {
             post.bookmarks = post.bookmarks.filter((id) => !id.equals(req.user._id));
         } else {
             post.bookmarks.push(req.user._id);
+        }
+
+        if (cached) {
+            await cacheSet(key, {...cached,dirty:1}, 300);
         }
 
         await post.save();
@@ -585,8 +649,10 @@ export async function toggleBookmark(req, res) {
 export async function replyToPost(req, res) {
     try {
         const parent = await Post.findById(req.params.id);
-        if (!parent)
-            return res.status(404).json({ error: "Parent post not found." });
+        if (!parent)return res.status(404).json({ error: "Parent post not found." });
+
+        const key = `user:handle:${req.user.handle}`;
+        const cached = await cacheGet(key);
 
         const { content } = req.body;
         if (!content?.trim()) {
@@ -608,6 +674,10 @@ export async function replyToPost(req, res) {
             type: "reply",
             postId: reply._id,
         });
+
+        if (cached) {
+            await cacheSet(key, {...cached,dirty:1}, 300);
+        }
 
         return res.status(201).json({
             reply: await hydratePost(reply),

@@ -7,6 +7,14 @@ export async function connectRedis() {
 
     client = createClient({
         url: process.env.REDIS_URL,
+        socket: {
+            reconnectStrategy: (retries) => {
+                if (retries >= 2) {
+                    return new Error('Redis unreachable');
+                }
+                return 500; // 500ms 
+            },
+        },
     });
 
     client.on('error', (err) => {
