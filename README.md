@@ -47,6 +47,7 @@ Implemented Caching using Redis
 
 
 ## How to run the Project
+Make Sure MongoDB and Redis are running.
 
 ### Environment Variables
 ```
