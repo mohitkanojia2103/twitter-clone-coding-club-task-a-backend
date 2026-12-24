@@ -2,6 +2,11 @@
 ## This the repository for backend code of the app
 ## Frontend Repository - [twitter-clone-coding-club-task-a-frontend](https://github.com/mohitkanojia2103/twitter-clone-coding-club-task-a-frontend)
 
+
+## Demo Video with Voice Over - [[Google drive link]](https://drive.google.com/file/d/1Zpu61PkUcDkq3KXHoySoZD_L6xHnplqQ/view?usp=drive_link)
+## Architecture PDF - [Architecture doc](https://drive.google.com/file/d/169R_16e64jXIrN5VQJPJx4VwmPaGZjzu/view?usp=drive_link)
+
+
 ## Stages Implemented
 
 
@@ -134,7 +139,7 @@ Supports automatic MongoDB fallback when Redis is offline.
 
 
 ### How is Invalidation handled
-The relevent cached object(example ```userProfile```) is saved with a ```dirty``` flag.
+The relevant cached object(example ```userProfile```) is saved with a ```dirty``` flag.
 ```JSON
 {
     userProfile: userProfile
