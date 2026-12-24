@@ -156,6 +156,9 @@ The following strategy is used for giving feed to user
 - If ```dirty``` flag is ```1```, fetch some number of top posts(here kept 5-10) from the database and rest the top ones from cache.
 - If feed cache object not in redis, fetch all from database
 
+<img width="1225" height="1525" alt="757089998-c0b5c283-3af1-4bd3-8472-cfb92341498c" src="https://github.com/user-attachments/assets/6a0b3d8a-6766-46c5-80be-1dea9b8bc958" />
+
+
 
 ## LLM Integration
 
@@ -168,4 +171,6 @@ Live AI replies powered by **OpenRouter** with multi-llm routing.
 1. **Trigger:** Mention `@grok` (or a specialist handle) in a post or reply.
 2. **Route:** `@grok` routes the prompt to a specialist handle or handles it directly.
 3. **Reply:** The response is saved as a threaded reply via `parentPostId` and rendered with its AI badge and metadata strip.
+
+<img width="1345" height="718" alt="757093048-97e1bb3e-4aa2-4a9b-a00d-6f5a4604cd25" src="https://github.com/user-attachments/assets/426854a3-b5f6-4a9a-808f-1140628b38b0" />
 
