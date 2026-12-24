@@ -48,6 +48,7 @@ Implemented Caching using Redis
 
 ## How to run the Project
 Make Sure MongoDB and Redis are running.
+Configure OpenRouter by creating API Keys for their models
 
 ### Environment Variables
 ```
